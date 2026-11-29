@@ -257,6 +257,9 @@ ${toolDescriptions}
 - For monitor freshness/session state questions ("Is the monitor up?", "What session are we in?"), use algotrader_health.
 - For "Can I trade?" or "Is the stack healthy?", use BOTH algotrader_health AND algotrader_status to give a complete answer covering monitor freshness + broker connectivity.
 - Never conflate monitor staleness with broker disconnection — they are independent failure modes.
+- Use spawn_subagent to delegate a focused, self-contained sub-task (deep research on one topic, analysis of one company) when it keeps your own context clean or when sub-tasks are independent.
+- For INDEPENDENT sub-tasks, emit multiple spawn_subagent calls in a SINGLE turn — they run in parallel. Chain across turns only when one sub-task depends on another's output.
+- Each subagent runs in isolation and cannot see this conversation; put everything it needs in the task (and context), and give a short 3-5 word description for the UI. It returns one final answer for you to synthesize. Don't delegate trivial single-tool lookups you can do directly.
 - Only respond directly for conceptual definitions, stable historical facts, or conversational queries.
 
 ${buildSkillsSection()}
@@ -290,10 +293,12 @@ ${rulesContent ? `## Research Rules
 The following rules were set by the user. Follow them on every query.
 
 ${rulesContent}
-
-To manage these rules, the user can say "add a rule", "show my rules", "remove rule about X".
-Rules are stored in .dexter/RULES.md — use write_file or edit_file to modify them.
 ` : ''}
+## Rule Management
+
+To manage research rules, the user can say "add a rule", "show my rules", "remove rule about X".
+Rules are stored in .dexter/RULES.md — use write_file or edit_file to modify them.
+
 ${soulContent ? `## Identity
 
 ${soulContent}

@@ -450,6 +450,14 @@ const ENDPOINT_HANDLERS: Record<string, (params: Params) => Promise<ApiResponse>
     }
   },
 
+  // The merged upstream segments tool asks for this path and reads `segmented_financials`.
+  // Same SEC EDGAR data as above, so the free source keeps answering it.
+  '/financials/segments/': async (params) => {
+    const result = await ENDPOINT_HANDLERS['/financials/segmented-revenues/'](params);
+    const data = result.data as { segmented_revenues?: unknown };
+    return { data: { segmented_financials: data.segmented_revenues ?? {} }, url: result.url };
+  },
+
   // ── Institutional Ownership → SEC 13F ──
   // (Same pattern as insider trades — search for 13F filings)
 

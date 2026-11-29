@@ -40,12 +40,14 @@ describe('google tool schema sanitizing', () => {
   });
 
   it('rewrites const discriminators into enum values for Gemini compatibility', () => {
-    const openAiTool = convertToOpenAITool(cronTool);
-    const sanitized = stripUnsupportedGoogleSchemaKeywords(openAiTool.function.parameters);
-    const json = JSON.stringify(sanitized);
+    // The upstream cron tool no longer emits `const`, so check the rewrite on a schema that does,
+    // and check that the cron tool's schema reaches Gemini without `const` either way.
+    const sanitized = JSON.stringify(stripUnsupportedGoogleSchemaKeywords({ properties: { kind: { const: 'at' } } }));
+    expect(sanitized).not.toContain('\"const\"');
+    expect(sanitized).toContain('\"enum\":[\"at\"]');
 
-    expect(JSON.stringify(openAiTool.function.parameters)).toContain('\"const\":\"at\"');
-    expect(json).not.toContain('\"const\"');
-    expect(json).toContain('\"enum\":[\"at\"]');
+    const cron = JSON.stringify(stripUnsupportedGoogleSchemaKeywords(convertToOpenAITool(cronTool).function.parameters));
+    expect(cron).not.toContain('\"const\"');
+    expect(cron).toContain('\"at\"');
   });
 });

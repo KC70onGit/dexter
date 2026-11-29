@@ -9,7 +9,7 @@ import { estimateTokens, getAutoCompactThreshold, KEEP_TOOL_USES } from '../util
 import { exceedsSizeCap, persistLargeResult, buildPersistedContent } from '../utils/tool-result-storage.js';
 import { enforceResultBudget } from '../utils/tool-result-budget.js';
 import { formatUserFacingError, isContextOverflowError } from '../utils/errors.js';
-import type { AgentConfig, AgentEvent, CompactionEvent, ContextClearedEvent, MicrocompactEvent, QueueDrainEvent, TokenUsage } from '../agent/types.js';
+import type { AgentConfig, AgentEvent, CompactionEvent, ContextClearedEvent, MicrocompactEvent, QueueDrainEvent, StreamMode, StreamProgressEvent, TokenUsage } from '../agent/types.js';
 import type { MessageQueue } from '../utils/message-queue.js';
 import { compactContext, MAX_CONSECUTIVE_COMPACTION_FAILURES, MIN_TOOL_RESULTS_FOR_COMPACTION } from './compact.js';
 import { microcompactMessages } from './microcompact.js';
@@ -20,10 +20,13 @@ import { runMemoryFlush, shouldRunMemoryFlush } from '../memory/flush.js';
 import { resolveProvider } from '../providers.js';
 
 
-const DEFAULT_MODEL = 'gpt-5.4';
+const DEFAULT_MODEL = 'gpt-5.6-sol';
 const DEFAULT_MAX_ITERATIONS = 10;
 const MAX_OVERFLOW_RETRIES = 2;
 const OVERFLOW_KEEP_ROUNDS = 3;
+
+/** Tools that require an interactive user and are only bound on the CLI channel. */
+const CLI_ONLY_TOOLS = new Set<string>(['ask_user_question', 'bash']);
 
 /**
  * The core agent class that handles the agent loop and tool execution.
@@ -62,6 +65,8 @@ export class Agent {
       config.signal,
       config.requestToolApproval,
       config.sessionApprovedTools,
+      undefined,
+      config.requestUserInput,
     );
     this.systemPrompt = systemPrompt;
     this.signal = config.signal;
@@ -71,32 +76,50 @@ export class Agent {
 
   static async create(config: AgentConfig = {}): Promise<Agent> {
     const model = config.model ?? DEFAULT_MODEL;
-    const tools = getTools(model);
-    const concurrencyMap = getToolConcurrencyMap(model);
-    const soulContent = await loadSoulDocument();
-    const rulesContent = await loadRulesDocument();
-    let memoryFiles: string[] = [];
-    let memoryContext: string | null = null;
-
-    if (config.memoryEnabled !== false) {
-      const memoryManager = await MemoryManager.get();
-      memoryFiles = await memoryManager.listFiles();
-      const session = await memoryManager.loadSessionContext();
-      if (session.text.trim()) {
-        memoryContext = session.text;
-      }
+    const allTools = getTools(model);
+    let tools = config.toolAllowlist
+      ? allTools.filter(t => config.toolAllowlist!.includes(t.name))
+      : allTools;
+    // CLI-only tools (interactive prompts) are dropped on non-CLI channels
+    // (WhatsApp/gateway) and in headless runs, where there is no user at a keyboard.
+    const isCli = !config.channel || config.channel === 'cli';
+    if (!isCli) {
+      tools = tools.filter(t => !CLI_ONLY_TOOLS.has(t.name));
     }
+    // The concurrency map is a name→bool lookup; extra entries are harmless since
+    // toolMap only holds the (possibly filtered) tools above.
+    const concurrencyMap = getToolConcurrencyMap(model);
 
-    const systemPrompt = buildSystemPrompt(
-      model,
-      soulContent,
-      config.channel,
-      config.groupContext,
-      config.channelContext,
-      memoryFiles,
-      memoryContext,
-      rulesContent,
-    );
+    let systemPrompt: string;
+    if (config.systemPromptOverride) {
+      // Self-contained worker prompt: skip soul, rules, and memory context.
+      systemPrompt = config.systemPromptOverride;
+    } else {
+      const soulContent = await loadSoulDocument();
+      const rulesContent = await loadRulesDocument();
+      let memoryFiles: string[] = [];
+      let memoryContext: string | null = null;
+
+      if (config.memoryEnabled !== false) {
+        const memoryManager = await MemoryManager.get();
+        memoryFiles = await memoryManager.listFiles();
+        const session = await memoryManager.loadSessionContext();
+        if (session.text.trim()) {
+          memoryContext = session.text;
+        }
+      }
+
+      systemPrompt = buildSystemPrompt(
+        model,
+        soulContent,
+        config.channel,
+        config.groupContext,
+        config.channelContext,
+        memoryFiles,
+        memoryContext,
+        rulesContent,
+      );
+    }
     return new Agent(config, tools, systemPrompt, concurrencyMap);
   }
 
@@ -143,7 +166,7 @@ export class Agent {
       // Call LLM with streaming (falls back to blocking on error)
       while (true) {
         try {
-          const result = await this.callModelWithStreaming(messages);
+          const result = yield* this.callModelWithStreaming(messages);
           response = result.response;
           usage = result.usage;
           overflowRetries = 0;
@@ -261,7 +284,7 @@ export class Agent {
       const drainResult = this.drainQueue();
       if (drainResult) {
         messages.push(new HumanMessage(drainResult.text));
-        yield { type: 'queue_drain', messageCount: drainResult.count, mergedText: drainResult.text } as QueueDrainEvent;
+        yield { type: 'queue_drain', messageCount: drainResult.count, mergedText: drainResult.text, texts: drainResult.texts } as QueueDrainEvent;
       }
     }
 
@@ -284,12 +307,13 @@ export class Agent {
 
   /**
    * Call LLM with streaming, falling back to blocking invoke on error.
+   * Yields StreamProgressEvents as chunks arrive; returns the final accumulated message.
    */
-  private async callModelWithStreaming(
+  private async *callModelWithStreaming(
     messages: BaseMessage[],
-  ): Promise<{ response: AIMessage; usage?: TokenUsage }> {
+  ): AsyncGenerator<StreamProgressEvent, { response: AIMessage; usage?: TokenUsage }> {
     try {
-      return await this.streamAndAccumulate(messages);
+      return yield* this.streamAndAccumulate(messages);
     } catch {
       // Fallback to blocking invoke (handles providers without streaming support)
       return await this.callModelWithMessages(messages);
@@ -297,11 +321,17 @@ export class Agent {
   }
 
   /**
-   * Stream the LLM response, accumulating chunks into a final AIMessage.
+   * Stream the LLM response, yielding per-chunk progress events and finally
+   * returning the accumulated AIMessage. Stream-mode lifecycle:
+   * 'requesting' before the first chunk, then 'thinking'/'responding'/'tool-input'
+   * derived from chunk content shape, then 'tool-use' after stream end if there
+   * are tool calls awaiting execution.
    */
-  private async streamAndAccumulate(
+  private async *streamAndAccumulate(
     messages: BaseMessage[],
-  ): Promise<{ response: AIMessage; usage?: TokenUsage }> {
+  ): AsyncGenerator<StreamProgressEvent, { response: AIMessage; usage?: TokenUsage }> {
+    yield { type: 'stream_progress', charDelta: 0, mode: 'requesting' };
+
     let accumulated: AIMessageChunk | null = null;
 
     for await (const chunk of streamLlmWithMessages(messages, {
@@ -310,6 +340,10 @@ export class Agent {
       signal: this.signal,
     })) {
       accumulated = accumulated ? accumulated.concat(chunk) : chunk;
+      const { charDelta, mode } = inspectChunkContent(chunk);
+      if (charDelta > 0 || mode !== 'responding') {
+        yield { type: 'stream_progress', charDelta, mode };
+      }
     }
 
     if (!accumulated) {
@@ -323,6 +357,10 @@ export class Agent {
       usage_metadata: accumulated.usage_metadata,
       response_metadata: accumulated.response_metadata,
     });
+
+    if (response.tool_calls && response.tool_calls.length > 0) {
+      yield { type: 'stream_progress', charDelta: 0, mode: 'tool-use' };
+    }
 
     const usage = accumulated.usage_metadata
       ? {
@@ -410,15 +448,17 @@ export class Agent {
    * Drain all queued messages, merge into a single text block.
    * Returns null if the queue is empty or not configured.
    */
-  private drainQueue(): { text: string; count: number } | null {
+  private drainQueue(): { text: string; count: number; texts: string[] } | null {
     if (!this.messageQueue || this.messageQueue.isEmpty()) {
       return null;
     }
     const messages = this.messageQueue.dequeueAll();
     if (messages.length === 0) return null;
+    const texts = messages.map(m => m.text);
     return {
-      text: messages.map(m => m.text).join('\n\n'),
+      text: texts.join('\n\n'),
       count: messages.length,
+      texts,
     };
   }
 
@@ -481,14 +521,14 @@ export class Agent {
   }
 
   private truncateMessages(messages: BaseMessage[], keepRounds: number): number {
-    let roundStartIndex = 0;
+    let roundStartIndex = -1;
     for (let i = 0; i < messages.length; i++) {
       if (messages[i] instanceof AIMessage) {
         roundStartIndex = i;
         break;
       }
     }
-    if (roundStartIndex === 0) return 0;
+    if (roundStartIndex === -1) return 0;
 
     const rounds: { start: number; end: number }[] = [];
     let i = roundStartIndex;
@@ -631,4 +671,48 @@ export class Agent {
       yield { type: 'context_cleared', clearedCount: removed, keptCount: KEEP_TOOL_USES };
     }
   }
+}
+
+const MODE_PRIORITY: Record<StreamMode, number> = {
+  requesting: 0,
+  responding: 1,
+  thinking: 2,
+  'tool-input': 3,
+  'tool-use': 4,
+};
+
+/**
+ * Walk one streaming chunk's content and report total char-delta plus the most
+ * "advanced" mode the chunk contains. LangChain content can be a plain string
+ * (most providers) or an array of typed parts (Anthropic).
+ */
+function inspectChunkContent(chunk: AIMessageChunk): { charDelta: number; mode: StreamMode } {
+  const content = chunk.content;
+  if (typeof content === 'string') {
+    return { charDelta: content.length, mode: 'responding' };
+  }
+  if (!Array.isArray(content)) {
+    return { charDelta: 0, mode: 'responding' };
+  }
+
+  let charDelta = 0;
+  let mode: StreamMode = 'responding';
+  for (const part of content) {
+    if (!part || typeof part !== 'object') continue;
+    const partType = (part as { type?: string }).type;
+    if (partType === 'text') {
+      const text = (part as { text?: string }).text;
+      if (typeof text === 'string') charDelta += text.length;
+      if (MODE_PRIORITY.responding > MODE_PRIORITY[mode]) mode = 'responding';
+    } else if (partType === 'thinking' || partType === 'redacted_thinking') {
+      const thinkingText = (part as { thinking?: string }).thinking;
+      if (typeof thinkingText === 'string') charDelta += thinkingText.length;
+      if (MODE_PRIORITY.thinking > MODE_PRIORITY[mode]) mode = 'thinking';
+    } else if (partType === 'tool_use' || partType === 'input_json_delta') {
+      const partialJson = (part as { input?: unknown; partial_json?: string }).partial_json;
+      if (typeof partialJson === 'string') charDelta += partialJson.length;
+      if (MODE_PRIORITY['tool-input'] > MODE_PRIORITY[mode]) mode = 'tool-input';
+    }
+  }
+  return { charDelta, mode };
 }
