@@ -30,8 +30,12 @@ const MODEL_PRICING_USD_PER_MILLION: Record<
 > = {
   'gemini-2.5-flash-lite': { input: 0.10, output: 0.40 },
   'gemini-3.1-flash-lite': { input: 0.25, output: 1.50 },
+  'gemini-3.5-flash-lite': { input: 0.25, output: 1.50 },
   'gemini-3-flash-preview': { input: 0.50, output: 3.00 },
   'gemini-3.1-pro-preview': { input: 2.00, output: 12.00 },
+  'gemini-4-hydrogen': { input: 1.50, output: 7.50 },
+  'gemini-4-neon': { input: 2.00, output: 12.00 },
+  'gemini-4-carbon': { input: 3.00, output: 15.00 },
 };
 
 function getSafetyStatePath(): string {

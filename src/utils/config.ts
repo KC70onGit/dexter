@@ -15,7 +15,15 @@ const MODEL_TO_PROVIDER_MAP: Record<string, string> = {
 // Deprecated model IDs to upgrade on load
 const DEPRECATED_MODEL_UPGRADES: Record<string, string> = {
   'gpt-5.2': 'gpt-5.4',
-  'gemini-2.5-flash-lite': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview': 'gemini-4-hydrogen',
+  'gemini-3.7-flash': 'gemini-4-hydrogen',
+  'gemini-3.8-flash': 'gemini-4-hydrogen',
+  'gemini-3.1-pro-preview': 'gemini-4-neon',
+  'gemini-4-argon': 'gemini-4-carbon',
 };
 
 interface Config {

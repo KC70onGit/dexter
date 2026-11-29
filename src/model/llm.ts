@@ -1,7 +1,7 @@
 import { AIMessage, AIMessageChunk, BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
-import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
+import { ChatGoogle } from '@langchain/google';
 import { ChatOllama } from '@langchain/ollama';
 import { ChatPromptTemplate } from '@langchain/core/prompts';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
@@ -77,7 +77,7 @@ const MODEL_FACTORIES: Record<string, ModelFactory> = {
       apiKey: getApiKey('ANTHROPIC_API_KEY'),
     }),
   google: (name, opts) =>
-    new ChatGoogleGenerativeAI({
+    new ChatGoogle({
       model: name,
       ...opts,
       apiKey: getApiKey('GOOGLE_API_KEY'),

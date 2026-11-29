@@ -1,4 +1,4 @@
-import { GoogleGenerativeAIEmbeddings } from '@langchain/google-genai';
+import { GoogleGenAI } from '@google/genai';
 import { OllamaEmbeddings } from '@langchain/ollama';
 import { OpenAIEmbeddings } from '@langchain/openai';
 import type { EmbeddingProviderId, MemoryEmbeddingClient } from './types.js';
@@ -74,15 +74,20 @@ export function createEmbeddingClient(params: {
 
   if (resolved === 'gemini') {
     const model = params.model || DEFAULT_GEMINI_MODEL;
-    const embeddings = new GoogleGenerativeAIEmbeddings({
+    const ai = new GoogleGenAI({
       apiKey: process.env.GOOGLE_API_KEY,
-      model,
     });
     return {
       provider: 'gemini',
       model,
       embed: async (texts: string[]) =>
-        embedInBatches(texts, async (batch) => embeddings.embedDocuments(batch)),
+        embedInBatches(texts, async (batch) => {
+          const response = await ai.models.embedContent({
+            model,
+            contents: batch,
+          });
+          return (response.embeddings ?? []).map((item) => item.values ?? []);
+        }),
     };
   }
 

@@ -22,9 +22,9 @@ const PROVIDER_MODELS: Record<string, Model[]> = {
     { id: 'claude-opus-4-6', displayName: 'Opus 4.6' },
   ],
   google: [
-    { id: 'gemini-3.1-flash-lite', displayName: 'Gemini 3.1 Flash-Lite' },
-    { id: 'gemini-3-flash-preview', displayName: 'Gemini 3 Flash' },
-    { id: 'gemini-3.1-pro-preview', displayName: 'Gemini 3.1 Pro' },
+    { id: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' },
+    { id: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
+    { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon' },
   ],
   xai: [
     { id: 'grok-4-0709', displayName: 'Grok 4' },
