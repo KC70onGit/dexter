@@ -26,10 +26,8 @@ Intelligent meta-tool for retrieving market data including prices, news, and ins
 - Multi-asset price comparisons
 - Company news and recent headlines
 - Broad market news (macro, rates, earnings, geopolitics)
-- Insider trading activity
-- Insider ownership statements (SEC Forms 3/5 — what insiders hold)
-- Institutional holdings (SEC 13F — who holds a security, what a filer holds)
-- Beneficial ownership and activist stakes (SEC 13D/13G — 5%+ owners, activist positions)
+- Insider trading activity (list of SEC Form 4 filings — activity, not holdings)
+- Ownership questions (Forms 3/5 holdings, 13F institutional holdings, 13D/13G 5%+ stakes): free mode has NO ownership data; the tool answers with an explicit "unavailable" instead of guessing
 - Price move explanations ("why did X go up/down" → combines price + news)
 
 ## When NOT to Use
@@ -61,7 +59,35 @@ import { getCompanyNews } from './news.js';
 import { createGetInsiderTrades, getInsiderNames } from './insider_trades.js';
 // Local adaptation: insider ownership, institutional holdings and beneficial ownership come only from
 // the paid Financial Datasets API (./api.js). This fork runs on free sources (./free-api.js), so they
-// are not routed. To use them, add them back here and in the prompt below.
+// are not routed. Ownership questions get an explicit capability answer instead: no paid fallback, no
+// retrieved holdings, and Form 4 activity is never offered as a holdings statement.
+const OWNERSHIP_DATASETS = {
+  insider: 'SEC Forms 3/5 insider holdings statements',
+  institutional: 'SEC Form 13F institutional holdings',
+  beneficial: 'SEC Schedules 13D/13G beneficial ownership (5%+ stakes)',
+} as const;
+
+export const ownershipUnavailable = new DynamicStructuredTool({
+  name: 'ownership_unavailable',
+  description: 'Use for any question about what insiders, institutions or 5%+ owners HOLD (Forms 3/5, 13F, 13D/13G). Free mode has no ownership data; this returns an explicit unavailable status and retrieves nothing.',
+  schema: z.object({
+    kind: z.enum(['insider', 'institutional', 'beneficial']).describe('insider = Forms 3/5, institutional = 13F, beneficial = 13D/13G'),
+    ticker: z.string().optional().describe('Ticker the question was about, if any'),
+  }),
+  func: async (input) => formatToolResult({
+    status: 'unavailable',
+    kind: input.kind,
+    dataset: OWNERSHIP_DATASETS[input.kind],
+    ticker: input.ticker?.trim().toUpperCase() ?? null,
+    holdings: null,
+    reason: 'Ownership datasets are not implemented in the free data provider. No holdings were retrieved; do not state or estimate any.',
+    not_a_substitute: 'Form 4 insider trades (get_insider_trades) are transactions, not a holdings statement.',
+    // Reference only, not a source of retrieved data — deliberately not returned as sourceUrls.
+    reference_links: [input.kind === 'institutional'
+      ? 'https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets'
+      : 'https://www.sec.gov/search-filings'],
+  }),
+});
 
 // All market data tools available for routing. Built per-instance because
 // get_insider_trades needs the model for its LLM name-resolution fallback.
@@ -79,6 +105,7 @@ function buildMarketDataTools(model: string): StructuredToolInterface[] {
     getCompanyNews,
     createGetInsiderTrades(model),
     getInsiderNames,
+    ownershipUnavailable,
   ];
 }
 
@@ -113,6 +140,7 @@ Given a user's natural language query about market data, call the appropriate to
    - For broad market news (macro, rates, earnings, geopolitics) → get_company_news without ticker
    - For insider buying/selling activity → get_insider_trades (the name filter accepts common names like 'Jensen Huang' and resolves them to the SEC spelling internally; do NOT make a separate lookup call)
    - For "who are the insiders at X" or to list a company's insiders by name → get_insider_names with ticker
+   - For what insiders hold (Forms 3/5), institutional holdings (13F) or 5%+ / activist stakes (13D/13G) → ownership_unavailable with the matching kind. Never answer a holdings question with get_insider_trades; Form 4 filings are transactions, not holdings. For a mixed question, call ownership_unavailable plus the tools for the parts that are available
    - For "why did X go up/down" → combine get_stock_price + get_company_news
    - For "what's happening in the markets" → get_company_news without ticker
 
@@ -144,10 +172,8 @@ export function createGetMarketData(model: string): DynamicStructuredTool {
 - Stock and crypto ticker lookup
 - Company news and recent headlines
 - Broad market news (omit ticker)
-- Insider trading activity
-- Insider ownership statements (Forms 3/5)
-- Institutional holdings (SEC 13F)
-- Beneficial ownership and activist stakes (SEC 13D/13G)`,
+- Insider trading activity (Form 4 filings; activity, not holdings)
+- Ownership holdings (Forms 3/5, 13F, 13D/13G): not available in free mode; returns an explicit unavailable status`,
     schema: GetMarketDataInputSchema,
     func: async (input, _runManager, config?: RunnableConfig) => {
       const onProgress = config?.metadata?.onProgress as ((msg: string) => void) | undefined;

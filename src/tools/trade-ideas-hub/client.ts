@@ -401,6 +401,14 @@ export class TradeIdeasHubClient {
     }
   }
 
+  /**
+   * Raw Global Market Intelligence payload for the Sector-First screener. Hub API only, no
+   * local-artifact fallback: a sector scope must come from a live, dated snapshot or not at all.
+   */
+  async getGlobalMarketIntelligence(): Promise<unknown> {
+    return this.request('/api/global-market-intelligence');
+  }
+
   async getQualityAssurance(params: { date?: string } = {}): Promise<TradeIdeasHubResult> {
     try {
       const payload = await this.request('/api/quality-assurance');

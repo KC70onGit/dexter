@@ -192,7 +192,7 @@ export function getToolRegistry(model: string): RegisteredTool[] {
       name: 'get_market_data',
       tool: createGetMarketData(model),
       description: GET_MARKET_DATA_DESCRIPTION,
-      compactDescription: 'Stock/crypto prices, company news, and insider trades/ownership. Handles multi-asset queries in one call.',
+      compactDescription: 'Stock/crypto prices, company news, insider trade activity (Form 4). Ownership holdings unavailable in free mode. Handles multi-asset queries in one call.',
       concurrencySafe: true,
     },
     {
@@ -206,7 +206,7 @@ export function getToolRegistry(model: string): RegisteredTool[] {
       name: 'stock_screener',
       tool: createScreenStocks(model),
       description: SCREEN_STOCKS_DESCRIPTION,
-      compactDescription: 'Screen stocks by financial criteria (P/E, growth, margins, etc.).',
+      compactDescription: 'Screen an explicit ticker list, one configured sector universe or one MyTrade sector (not whole-market) by price, valuation, margins and growth.',
       concurrencySafe: true,
     },
     {

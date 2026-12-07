@@ -1,0 +1,13 @@
+[
+  {
+    "example": true,
+    "id": "format_example_only",
+    "asOf": "2000-01-01",
+    "source": {
+      "kind": "manual_approved",
+      "ref": "FORMAT EXAMPLE - not a membership source",
+      "approved_by": "nobody"
+    },
+    "tickers": ["AAA", "BBB"]
+  }
+]

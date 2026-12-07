@@ -120,6 +120,35 @@ function mapYahooCashFlow(stmt: any): Record<string, unknown> {
   };
 }
 
+/**
+ * Yahoo quote → price snapshot. The first nine keys are the existing contract and keep their
+ * meaning. The rest is optional identity/session metadata (added for the Sector-First screener);
+ * each is passed through as Yahoo reports it, undefined when absent, never inferred.
+ */
+export function mapQuoteSnapshot(ticker: string, quote: any): Record<string, unknown> {
+  return {
+    ticker,
+    price: quote.regularMarketPrice,
+    open: quote.regularMarketOpen,
+    high: quote.regularMarketDayHigh,
+    low: quote.regularMarketDayLow,
+    close: quote.regularMarketPreviousClose,
+    volume: quote.regularMarketVolume,
+    market_cap: quote.marketCap,
+    time: quote.regularMarketTime,
+    provider_symbol: quote.symbol,
+    currency: quote.currency,
+    quote_type: quote.quoteType,
+    exchange: quote.exchange,
+    exchange_timezone: quote.exchangeTimezoneName,
+    exchange_delay_minutes: quote.exchangeDataDelayedBy,
+    market_state: quote.marketState,
+    quote_source: quote.quoteSourceName,
+    pre_market_price: quote.preMarketPrice,
+    pre_market_time: quote.preMarketTime,
+  };
+}
+
 // ── Endpoint router ────────────────────────────────────────────────────
 
 type Params = Record<string, string | number | string[] | undefined>;
@@ -131,18 +160,7 @@ const ENDPOINT_HANDLERS: Record<string, (params: Params) => Promise<ApiResponse>
   '/prices/snapshot/': async (params) => {
     const ticker = String(params.ticker);
     const quote = await yahooFinance.quote(ticker) as any;
-    const snapshot = {
-      ticker,
-      price: quote.regularMarketPrice,
-      open: quote.regularMarketOpen,
-      high: quote.regularMarketDayHigh,
-      low: quote.regularMarketDayLow,
-      close: quote.regularMarketPreviousClose,
-      volume: quote.regularMarketVolume,
-      market_cap: quote.marketCap,
-      time: quote.regularMarketTime,
-    };
-    return { data: { snapshot }, url: `yahoo-finance://${ticker}/quote` };
+    return { data: { snapshot: mapQuoteSnapshot(ticker, quote) }, url: `yahoo-finance://${ticker}/quote` };
   },
 
   '/prices/': async (params) => {
